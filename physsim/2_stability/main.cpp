@@ -164,6 +164,19 @@ namespace physsim
             case EMethod::Analytical:
             {
                 // TODO: analytical solution
+                double t = mTime;
+
+                double alpha = -gamma/(2*m);
+                double beta = sqrt(4*k*m-(gamma * gamma))/(2*m);
+                double c1 = -m*(mGravity.z()/k);
+                double c2 = -c1*alpha/beta;
+
+                double z = c1 * exp(alpha * t) * cos(beta * t) + c2 * exp(alpha * t)*sin(beta * t)-L +m*mGravity.z()/k;
+                double w = exp(alpha * t) * (c1 * (alpha * cos(beta * t) - beta * sin(beta * t)) + c2 * (alpha * sin(beta * t) + beta * cos(beta * t)));
+
+                mSpring.endPosition = mSpring.startPosition + Eigen::Vector3d(0, 0, z);
+                mSpring.endVelocity = Eigen::Vector3d(0, 0, w);
+
                 break;
             }
 

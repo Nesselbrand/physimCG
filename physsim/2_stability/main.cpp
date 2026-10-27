@@ -163,7 +163,6 @@ namespace physsim
             {
             case EMethod::Analytical:
             {
-                // TODO: analytical solution
                 double t = mTime;
 
                 double alpha = -gamma/(2*m);
@@ -181,22 +180,56 @@ namespace physsim
             }
 
             case EMethod::ExplicitEuler:
-                // TODO: explicit euler
+            {
+                Eigen::Vector3d newPosition = x + mStepSize * v;
+                Eigen::Vector3d newVelocity = v + mStepSize * a;
+
+                mSpring.endPosition = newPosition;
+                mSpring.endVelocity = newVelocity;
+
                 break;
+            }
 
             case EMethod::SymplecticEuler:
-                // TODO: symplectic euler
-                break;
+            {
+                Eigen::Vector3d newVelocity = v + mStepSize * a;
+                Eigen::Vector3d newPosition = x + mStepSize * newVelocity;
 
+                mSpring.endPosition = newPosition;
+                mSpring.endVelocity = newVelocity;
+                break;
+            }
             case EMethod::ExplicitRK2:
             {
-                // TODO: explicit second-order Runge-Kutta
+                // Mittelpunkt berechnen
+                Eigen::Vector3d midPosition = x + (mStepSize/2) * v;
+                Eigen::Vector3d midVelocity = v + (mStepSize/2) * a;
+
+                // Beschleunigung am Mittelpunkt berechnen
+                Eigen::Vector3d midAcceleration = -(k/m) * ((midPosition - mSpring.startPosition).norm() - L) * (midPosition - mSpring.startPosition).normalized() - (gamma/m) * midVelocity + mGravity;
+
+                // Zielwerte anhand der Mittelpunktdaten berechnen
+                mSpring.endPosition = x + mStepSize * midVelocity;
+                mSpring.endVelocity = v + mStepSize * midAcceleration;
+
                 break;
             }
 
             case EMethod::ImplicitEuler:
             {
                 // TODO: implicit euler
+
+                double h = mStepSize;
+                double z = x.z() - mSpring.startPosition.z();
+                double w = v.z();
+
+                double newVelocity = (m*w - h*k*z + h*m*mGravity.z() - h*L*k) / (m + gamma*h + k*h*h);
+
+                double newPosition = z + h * newVelocity;
+
+                mSpring.endPosition = mSpring.startPosition + Eigen::Vector3d(0, 0, newPosition);
+                mSpring.endVelocity = Eigen::Vector3d(0, 0, newVelocity);
+
                 break;
             }
             }

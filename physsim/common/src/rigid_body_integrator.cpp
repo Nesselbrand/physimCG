@@ -2,6 +2,8 @@
 
 #include "rigid_body.hpp"
 
+#include <Eigen/QR>
+
 namespace physsim
 {
     void explicitEuler(RigidBody& body, double stepSize)
@@ -49,55 +51,50 @@ namespace physsim
 
     void symplecticEuler(RigidBody& body, double stepSize)
     {
-        // TODO: get current position and rotation of the body
+        const Eigen::Vector3d x = body.position();
+        const Eigen::Quaterniond q = body.rotation();
+        const Eigen::Vector3d w = body.angularVelocity();
 
-        // TODO: get current linear and angular momentum of body
+        const Eigen::Vector3d pNew = body.linearMomentum() + stepSize * body.force();
+        const Eigen::Vector3d vNew = body.massInverse() * pNew;
+        const Eigen::Vector3d gyro = w.cross(body.inertiaWorld() * w);
+        const Eigen::Vector3d wNew =
+            w + stepSize * body.inertiaWorldInverse() * (body.torque() - gyro);
 
-        // TODO: get force and torque that are currently applied to body
+        body.setLinearVelocity(vNew);
+        body.setAngularVelocity(wNew);
+        body.setPosition(x + stepSize * vNew);
 
-        // TODO: compute new linear momentum
-
-        // TODO: convert from linear momentum to linear velocity and update the body accordingly
-
-        // TODO: compute new angular momentum
-
-        // TODO: convert from angular momentum to angular velocity and update the body accordingly
-
-        // TODO: update position of the body using the linear velocity and update body accordingly
-
-        // TODO: quaternion-based angular velocity update of rotation and update body accordingly
+        const Eigen::Quaterniond wq(0, wNew.x(), wNew.y(), wNew.z());
+        body.setRotation((q + 0.5 * stepSize * wq * q).normalized());
     }
 
     void implicitEuler(RigidBody& body, double stepSize)
     {
-        // See for explanations: https://www.gdcvault.com/play/1022196/Physics-for-Game-Programmers-Numerical
+        const Eigen::Vector3d x = body.position();
+        const Eigen::Quaterniond q = body.rotation();
 
-        // TODO: get current position and rotation of the body
+        const Eigen::Vector3d pNew = body.linearMomentum() + stepSize * body.force();
+        const Eigen::Vector3d vNew = body.massInverse() * pNew;
 
-        // TODO: get current linear and angular momentum of body
+        // Take one Newton step in body coordinates, where the inertia tensor is constant.
+        const Eigen::Matrix3d& inertiaBody = body.inertiaBody();
+        const Eigen::Vector3d wBody = q.conjugate() * body.angularVelocity();
+        const Eigen::Vector3d momentumBody = inertiaBody * wBody;
+        const Eigen::Vector3d residual = stepSize * wBody.cross(momentumBody);
+        const Eigen::Matrix3d jacobian =
+            inertiaBody + stepSize * (skew(wBody) * inertiaBody - skew(momentumBody));
+        const Eigen::Vector3d deltaWBody = jacobian.colPivHouseholderQr().solve(-residual);
 
-        // TODO: get force and torque that are currently applied to body
+        // Apply the external torque explicitly in world coordinates.
+        const Eigen::Vector3d wNew =
+            q * (wBody + deltaWBody) + stepSize * body.inertiaWorldInverse() * body.torque();
 
-        // TODO: compute new linear momentum
+        body.setLinearVelocity(vNew);
+        body.setAngularVelocity(wNew);
+        body.setPosition(x + stepSize * vNew);
 
-        // TODO: convert from linear momentum to linear velocity and update the body accordingly
-
-        // TODO: Convert current angular velocity to body coordinates (initial guess wb0)
-
-        // TODO: Compute residual vector f(wb0) from the from angular velocity in body-coordinates
-
-        // TODO: Compute the Jacobian of f at wb. You can use the function "skew".
-
-        // TODO: Linearly solve for the update step delta_wb, for example using a QR decomposition
-
-        // TODO: Apply the Newton-Raphson iteration by adding delta_wb to the current angular velocity
-
-        // TODO: Transform the angular velocity back to world coordinates
-
-        // TODO: explicitly integrate the torque and update the body accordingly
-
-        // TODO: update position of the body using the linear velocity and update body accordingly
-
-        // TODO: quaternion-based angular velocity update of rotation
+        const Eigen::Quaterniond wq(0, wNew.x(), wNew.y(), wNew.z());
+        body.setRotation((q + 0.5 * stepSize * wq * q).normalized());
     }
 }

@@ -217,7 +217,7 @@ namespace physsim
 
             case EMethod::ImplicitEuler:
             {
-                // TODO: implicit euler
+                // Implicit Euler
 
                 double h = mStepSize;
                 double z = x.z() - mSpring.startPosition.z();

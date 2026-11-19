@@ -8,19 +8,20 @@ namespace physsim
 {
     Contact GilbertJohnsonKeerthi::findCollisionGJK(const TransformedMesh& A, const TransformedMesh& B)
     {
-        Contact ret;
-        ret.type = ContactType::None;
+        if (A.vertices.getSize() == 0 || B.vertices.getSize() == 0)
+            return {};
 
-        SupportVec a, b, c, d;        // set of coordinates of the simplex S
-        Eigen::Vector3d dir(1, 0, 0); // initial direction
+        SupportVec a, b, c, d;
+        Eigen::Vector3d dir = Eigen::Vector3d::UnitX();
 
-        // TODO: find first point on Minkoswki difference (store in c)
+        c = support(A, B, dir);
+        if (c.P.dot(dir) <= 0)
+            return {};
 
-        // TODO: revert search direction
-
-        // TODO: find second point on Minkoswki difference (store in b)
-
-        // TODO: early out, if we cannot contain the origin (dot product)
+        dir = -c.P;
+        b = support(A, B, dir);
+        if (b.P.dot(dir) <= 0)
+            return {};
 
         // the next direction is perpendicular to line towards origin
         dir = (c.P - b.P).cross(-b.P).cross(c.P - b.P);
@@ -35,9 +36,9 @@ namespace physsim
         const int GJK_MAX_NUM_ITERATIONS = 64; // threshold depends on complexity of the meshes. this is rather a safety measure to not get stuck in infinite loops
         for (int iterations = 0; iterations < GJK_MAX_NUM_ITERATIONS; iterations++)
         {
-            // TODO: find next point (store in a)
-
-            // TODO: early out, if we cannot contain the origin (dot product)
+            a = support(A, B, dir);
+            if (a.P.dot(dir) <= 0)
+                return {};
 
             // virtually add point a to simplex (technically, we have always allocate the memory for it)
             dim++;
@@ -49,13 +50,24 @@ namespace physsim
                 return EPA(a, b, c, d, A, B);
             }
         }
-        return ret;
+        return {};
     }
 
     Eigen::Vector3d GilbertJohnsonKeerthi::support(const TransformedMesh& mesh, const Eigen::Vector3d& d)
     {
-        // TODO: find the vertex of V that is farthest into direction d.
-        return Eigen::Vector3d(0, 0, 0);
+        Eigen::Vector3d furthest = mesh.getVertex(0);
+        double maxProjection = furthest.dot(d);
+        for (Eigen::Index i = 1; i < mesh.vertices.getSize(); ++i)
+        {
+            const Eigen::Vector3d vertex = mesh.getVertex(i);
+            const double projection = vertex.dot(d);
+            if (projection > maxProjection)
+            {
+                furthest = vertex;
+                maxProjection = projection;
+            }
+        }
+        return furthest;
     }
 
     GilbertJohnsonKeerthi::SupportVec GilbertJohnsonKeerthi::support(const TransformedMesh& A, const TransformedMesh& B, const Eigen::Vector3d& d)
@@ -276,8 +288,7 @@ namespace physsim
                 num_faces++;
             }
         } // End for iterations
-        Contact ret;
-        return ret;
+        return {};
     }
 
 }

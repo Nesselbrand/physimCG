@@ -29,7 +29,7 @@ namespace physsim
             , ea(0, 0, 0)
             , eb(0, 0, 0)
             , depth(0)
-            , type(ContactType::Vertex_Face)
+            , type(ContactType::None)
         {
         }
 

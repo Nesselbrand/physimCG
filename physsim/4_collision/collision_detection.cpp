@@ -8,6 +8,10 @@
 #include <vislab/graphics/trimesh_geometry.hpp>
 #include <vislab/geometry/surfaces.hpp>
 
+#include <algorithm>
+#include <array>
+#include <iterator>
+
 namespace physsim
 {
     CollisionDetection::CollisionDetection(const std::vector<std::shared_ptr<RigidBody>>& objects)
@@ -70,15 +74,45 @@ namespace physsim
 
         case EBroadPhaseMethod::SweepAndPrune:
         {
-            // TODO: compute bounding boxes and create intervals on the 3 main axes
+            struct Interval
+            {
+                double min;
+                double max;
+                std::size_t body;
+            };
 
-            // TODO: sort intervals in ascending order by beginning of interval
+            std::array<std::vector<Interval>, 3> intervals;
+            for (std::size_t body = 0; body < mObjects.size(); ++body)
+            {
+                const auto bounds = mObjects[body]->worldBounds();
+                for (int axis = 0; axis < 3; ++axis)
+                    intervals[axis].push_back({bounds.min()[axis], bounds.max()[axis], body});
+            }
 
-            // TODO: iterate and place overlaps in a set
+            using BodyPair = std::pair<std::size_t, std::size_t>;
+            std::array<std::set<BodyPair>, 3> overlaps;
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                auto& sorted = intervals[axis];
+                std::sort(sorted.begin(), sorted.end(), [](const Interval& a, const Interval& b) {
+                    return a.min < b.min;
+                });
+                for (auto first = sorted.begin(); first != sorted.end(); ++first)
+                {
+                    for (auto second = std::next(first); second != sorted.end() && second->min <= first->max; ++second)
+                    {
+                        if (mObjects[first->body]->type() == RigidBody::EType::Dynamic ||
+                            mObjects[second->body]->type() == RigidBody::EType::Dynamic)
+                            overlaps[axis].insert(std::minmax(first->body, second->body));
+                    }
+                }
+            }
 
-            // TODO: grab elements that occurred in all containers for the narrow test
-
-            // TODO: pass the intersections on to the narrow phase
+            for (const auto& pair : overlaps[0])
+            {
+                if (overlaps[1].count(pair) && overlaps[2].count(pair))
+                    mOverlappingBodys.push_back(pair);
+            }
             break;
         }
         }
@@ -190,16 +224,16 @@ namespace physsim
     void CollisionDetection::applyImpulse(double eps, double stepSize)
     {
         // see here fore more information: https://en.wikipedia.org/wiki/Collision_response
-        if (mContacts.empty())
+        if (stepSize <= 0)
             return;
 
         // compute impulse for all contacts
-        for (auto contact : mContacts)
+        for (const auto& contact : mContacts)
         {
             // compute relative velocity and skip if the bodies are already moving apart
             Eigen::Vector3d vrel_vec = contact.b->velocity(contact.p) - contact.a->velocity(contact.p);
             double vrel              = contact.n.dot(vrel_vec);
-            if (vrel < 0)
+            if (vrel <= 0)
             {
                 // bodies are moving apart
                 continue;
@@ -209,9 +243,21 @@ namespace physsim
             Eigen::Vector3d ra = contact.p - contact.a->position();
             Eigen::Vector3d rb = contact.p - contact.b->position();
 
-            // TODO: compute impulse response
+            const Eigen::Vector3d angularA = ra.cross(contact.n);
+            const Eigen::Vector3d angularB = rb.cross(contact.n);
+            double inverseEffectiveMass = 0.0;
+            if (contact.a->type() == RigidBody::EType::Dynamic)
+                inverseEffectiveMass += contact.a->massInverse() + angularA.dot(contact.a->inertiaWorldInverse() * angularA);
+            if (contact.b->type() == RigidBody::EType::Dynamic)
+                inverseEffectiveMass += contact.b->massInverse() + angularB.dot(contact.b->inertiaWorldInverse() * angularB);
 
-            // TODO: apply impulse forces to the bodies at the contact point
+            if (inverseEffectiveMass <= 0)
+                continue;
+
+            // Integrate the impulse as a constant force over this time step.
+            const Eigen::Vector3d force = ((1.0 + eps) * vrel / inverseEffectiveMass / stepSize) * contact.n;
+            contact.a->applyForce(force, contact.p);
+            contact.b->applyForce(-force, contact.p);
         }
     }
 

@@ -46,7 +46,7 @@ namespace physsim
         {
             // initial simulation parameters
             mIntegrationMethod = EIntegrationMethod::Implicit;
-            mBroadPhaseMethod  = EBroadPhaseMethod::AABB;
+            mBroadPhaseMethod  = EBroadPhaseMethod::SweepAndPrune;
             mStepSize          = 3E-3;
             mEpsilon           = 0.5;
             mGravity << 0, -9.81, 0;

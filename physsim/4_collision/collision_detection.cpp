@@ -9,7 +9,6 @@
 #include <vislab/geometry/surfaces.hpp>
 
 #include <algorithm>
-#include <array>
 #include <iterator>
 
 namespace physsim
@@ -74,45 +73,50 @@ namespace physsim
 
         case EBroadPhaseMethod::SweepAndPrune:
         {
-            struct Interval
+            struct Entry
             {
-                double min;
-                double max;
+                Eigen::AlignedBox3d bounds;
                 std::size_t body;
             };
 
-            std::array<std::vector<Interval>, 3> intervals;
-            for (std::size_t body = 0; body < mObjects.size(); ++body)
+            std::vector<Entry> entries;
+            entries.reserve(mObjects.size());
+            Eigen::AlignedBox3d centers;
+            for (std::size_t i = 0; i < mObjects.size(); ++i)
             {
-                const auto bounds = mObjects[body]->worldBounds();
-                for (int axis = 0; axis < 3; ++axis)
-                    intervals[axis].push_back({bounds.min()[axis], bounds.max()[axis], body});
+                const auto bounds = mObjects[i]->worldBounds();
+                if (bounds.isEmpty())
+                    continue;
+                centers.extend(bounds.center());
+                entries.push_back({ bounds, i });
             }
+            if (entries.size() < 2)
+                break;
 
-            using BodyPair = std::pair<std::size_t, std::size_t>;
-            std::array<std::set<BodyPair>, 3> overlaps;
-            for (int axis = 0; axis < 3; ++axis)
+            // Sweep along the widest spread of centers (e.g. vertical for a stack).
+            Eigen::Index axis;
+            centers.sizes().maxCoeff(&axis);
+            std::sort(entries.begin(), entries.end(), [axis](const Entry& a, const Entry& b) {
+                return a.bounds.min()[axis] < b.bounds.min()[axis];
+            });
+
+            for (auto first = entries.begin(); first != entries.end(); ++first)
             {
-                auto& sorted = intervals[axis];
-                std::sort(sorted.begin(), sorted.end(), [](const Interval& a, const Interval& b) {
-                    return a.min < b.min;
-                });
-                for (auto first = sorted.begin(); first != sorted.end(); ++first)
+                for (auto second = std::next(first); second != entries.end(); ++second)
                 {
-                    for (auto second = std::next(first); second != sorted.end() && second->min <= first->max; ++second)
-                    {
-                        if (mObjects[first->body]->type() == RigidBody::EType::Dynamic ||
-                            mObjects[second->body]->type() == RigidBody::EType::Dynamic)
-                            overlaps[axis].insert(std::minmax(first->body, second->body));
-                    }
+                    // Later boxes start even farther away. Equality still counts as contact.
+                    if (second->bounds.min()[axis] > first->bounds.max()[axis])
+                        break;
+                    if (mObjects[first->body]->type() == RigidBody::EType::Static &&
+                        mObjects[second->body]->type() == RigidBody::EType::Static)
+                        continue;
+                    if (first->bounds.intersects(second->bounds))
+                        mOverlappingBodys.push_back(std::minmax(first->body, second->body));
                 }
             }
 
-            for (const auto& pair : overlaps[0])
-            {
-                if (overlaps[1].count(pair) && overlaps[2].count(pair))
-                    mOverlappingBodys.push_back(pair);
-            }
+            // Keep contact processing in the same body order as the AABB method.
+            std::sort(mOverlappingBodys.begin(), mOverlappingBodys.end());
             break;
         }
         }

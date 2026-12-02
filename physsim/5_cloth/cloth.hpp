@@ -148,8 +148,8 @@ namespace physsim
     private:
         /**
          * @brief Helper function that computes a spring force from startPoint to endPoint.
-         * @param startPoint Start of the spring.
-         * @param endPoint End of the spring. This is where the force is added.
+         * @param startPoint Start of the spring, where the force is applied.
+         * @param endPoint End of the spring.
          * @param L Rest length of the spring.
          * @return Spring force.
          */
@@ -157,7 +157,7 @@ namespace physsim
 
         /**
          * @brief Computes the stiffness matrix block that is reused four times inside the stiffness block of a single spring.
-         * @param startPoint Start of the spring.
+         * @param startPoint Start of the spring, where the force is applied.
          * @param endPoint End of the spring.
          * @param L Rest length of the spring.
          * @return Stiffness matrix block.

@@ -1,5 +1,7 @@
 #include "cloth.hpp"
 
+#include <cmath>
+
 #include <vislab/core/array.hpp>
 #include <vislab/geometry/surfaces.hpp>
 #include <vislab/geometry/vertex_normals.hpp>
@@ -48,6 +50,7 @@ namespace physsim
         float Lx  = mAxis1.norm();
         float Ly  = mAxis2.norm();
         float Lxy = (mAxis1 + mAxis2).norm();
+        float Lyx = (mAxis2 - mAxis1).norm();
         for (int i = 0; i < mResolution.prod(); ++i)
         {
             // early out if the start of the spring is fixed
@@ -82,9 +85,9 @@ namespace physsim
                 if (ix > 0 && iy > 0)
                     springs.push_back(Spring{ i, i - 1 - mResolution.x(), Lxy });
                 if (ix > 0 && iy < mResolution.y() - 1)
-                    springs.push_back(Spring{ i, i - 1 + mResolution.x(), Lxy });
+                    springs.push_back(Spring{ i, i - 1 + mResolution.x(), Lyx });
                 if (ix < mResolution.x() - 1 && iy > 0)
-                    springs.push_back(Spring{ i, i + 1 - mResolution.x(), Lxy });
+                    springs.push_back(Spring{ i, i + 1 - mResolution.x(), Lyx });
                 if (ix < mResolution.x() - 1 && iy < mResolution.y() - 1)
                     springs.push_back(Spring{ i, i + 1 + mResolution.x(), Lxy });
             }
@@ -95,10 +98,14 @@ namespace physsim
 
     void Cloth::advance(double stepSize)
     {
+        if (stepSize == 0)
+            return;
+
         // advance based on the chosen solver
         switch (solver)
         {
         case ESolver::Symplectic:
+            implicitCache.initialized = false;
             advanceSymplectic(stepSize);
             break;
         case ESolver::Implicit:
@@ -120,6 +127,9 @@ namespace physsim
         for (auto& spring : springs)
             f_ints[spring.i_start] += computeSpringForce(spring.i_start, spring.i_end, spring.L);
 
+        const float h = static_cast<float>(stepSize);
+        const float decay = static_cast<float>(std::exp(-damping * stepSize));
+
         // symplectic euler update
 #ifndef _DEBUG
 #pragma omp parallel for
@@ -134,17 +144,9 @@ namespace physsim
             Eigen::Vector3f x = mesh->positions->getValue(i);
             Eigen::Vector3f v = velocities->getValue(i);
 
-            // TODO: compute force
-
-            // TODO: compute acceleration
-
-            // TODO: Euler step on velocity
-            Eigen::Vector3f vnew = v;
-
-            // TODO: apply velocity damping
-
-            // TODO: Euler step on position
-            Eigen::Vector3f xnew = x;
+            const Eigen::Vector3f acceleration = gravity + f_ints[i] / static_cast<float>(mass);
+            const Eigen::Vector3f vnew = decay * (v + h * acceleration);
+            const Eigen::Vector3f xnew = x + h * vnew;
 
             // store position and velocity
             mesh->positions->setValue(i, xnew);
@@ -290,6 +292,9 @@ namespace physsim
             cache.initialized = true;
         }
 
+        if (cache.freeCount == 0)
+            return;
+
         // -------------------------------------------------------------------------
         // 1. Compute internal spring forces f_int at x_prev
         //    (only at i_start; the reverse spring adds the opposite force at i_end)
@@ -345,7 +350,8 @@ namespace physsim
             if (base < 0)
                 continue; // pinned
 
-            // TODO: assemble the rhs using x_prev, v_prev, cache.f_int, cache.Ke_x, fext
+            cache.b_red.segment<3>(base) = m * (x_prev[i] + h * v_prev[i])
+                                         + h2 * (cache.f_int[i] + cache.Ke_x[i] + fext);
         }
 
         // -------------------------------------------------------------------------
@@ -447,8 +453,7 @@ namespace physsim
         pcg.setTolerance(1e-6f);
         pcg.compute(cache.A_red);
 
-        // TODO: solve PCG and use cache.x_free_prev as initial guess
-        Eigen::VectorXf x_free = cache.x_free_prev;
+        Eigen::VectorXf x_free = pcg.solveWithGuess(cache.b_red, cache.x_free_prev);
 
         // memorize solution for next frame
         cache.x_free_prev = x_free;
@@ -456,6 +461,7 @@ namespace physsim
         // -------------------------------------------------------------------------
         // 7. Reconstruct full x_next and v_next from reduced solution
         // -------------------------------------------------------------------------
+        const float decay = static_cast<float>(std::exp(-damping * stepSize));
         for (int i = 0; i < N; ++i)
         {
             int base = cache.nodeDof[i];
@@ -473,14 +479,9 @@ namespace physsim
                 pos = x_prev[i];
             }
 
-            // TODO: estimate new velocity
-            Eigen::Vector3f v_new = v_prev[i];
-
-            // TODO: perform velocity damping
-
             // Store position and velocity.
             x_next[i] = pos;
-            v_next[i] = v_new;
+            v_next[i] = decay * ((pos - x_prev[i]) / h);
         }
 
         // -------------------------------------------------------------------------
@@ -491,7 +492,10 @@ namespace physsim
 
         // write result to mesh for rendering
         for (int i = 0; i < N; ++i)
+        {
             mesh->positions->setValue(i, cache.x_prev[i]);
+            velocities->setValue(i, cache.v_prev[i]);
+        }
     }
 
     void Cloth::reset()
@@ -543,12 +547,18 @@ namespace physsim
 
     void Cloth::pin(const Eigen::Vector2i& gridIndex)
     {
-        mFixed.insert(gridIndex.y() * mResolution.x() + gridIndex.x());
+        const int index = gridIndex.y() * mResolution.x() + gridIndex.x();
+        if (mFixed.insert(index).second)
+        {
+            velocities->setValue(index, Eigen::Vector3f::Zero());
+            implicitCache.initialized = false;
+        }
     }
 
     void Cloth::unpin(const Eigen::Vector2i& gridIndex)
     {
-        mFixed.erase(gridIndex.y() * mResolution.x() + gridIndex.x());
+        if (mFixed.erase(gridIndex.y() * mResolution.x() + gridIndex.x()))
+            implicitCache.initialized = false;
     }
 
     Eigen::Vector3f Cloth::computeSpringForce(int64_t startPoint, int64_t endPoint, double L)
@@ -557,30 +567,24 @@ namespace physsim
         Eigen::Vector3f startPos = mesh->positions->getValue(startPoint);
         Eigen::Vector3f endPos   = mesh->positions->getValue(endPoint);
 
-        // TODO: Compute the internal spring force between the two nodes. Use stiffness and L.
-
-        Eigen::Vector3f f_int = Eigen::Vector3f::Zero();
-        return f_int;
+        const Eigen::Vector3f offset = endPos - startPos;
+        const float length = offset.norm();
+        if (length == 0)
+            return Eigen::Vector3f::Zero();
+        return static_cast<float>(stiffness * (length - L)) * (offset / length);
     }
 
-    Eigen::Matrix3f Cloth::computeStiffnessMatrix(
-        int64_t startPoint,
-        int64_t endPoint,
-        [[maybe_unused]] double L)
+    Eigen::Matrix3f Cloth::computeStiffnessMatrix(int64_t startPoint, int64_t endPoint, double L)
     {
-        Eigen::Vector3f xi = implicitCache.x_prev[startPoint];
-        Eigen::Vector3f xj = implicitCache.x_prev[endPoint];
+        const Eigen::Vector3f offset = implicitCache.x_prev[endPoint] - implicitCache.x_prev[startPoint];
+        const float length = offset.norm();
+        if (length == 0)
+            return Eigen::Matrix3f::Zero();
 
-        // TODO: Compute the stiffness matrix block of a single spring. This is the upper-left 3x3 block of the 6x6 per-spring stiffness matrix. Use the stiffness variable.
-        Eigen::Vector3f d = Eigen::Vector3f::Zero();
-
-        // Outer product d d^T
-        Eigen::Matrix3f ddT = d * d.transpose();
-
-        // TODO: Full nonlinear stiffness matrix. Careful, can be non-SPD.
-        Eigen::Matrix3f K = Eigen::Matrix3f::Zero();
-
-        return K;
+        const Eigen::Vector3f direction = offset / length;
+        const Eigen::Matrix3f axial = direction * direction.transpose();
+        // Clamp the negative transverse eigenvalues under compression so PCG stays positive definite.
+        const float transverse = std::max(0.f, 1.f - static_cast<float>(L) / length);
+        return static_cast<float>(stiffness) * (axial + transverse * (Eigen::Matrix3f::Identity() - axial));
     }
-
 }

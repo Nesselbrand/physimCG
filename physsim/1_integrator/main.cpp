@@ -108,6 +108,7 @@ namespace physsim
             mVelocity[EMethod::Analytic] = mNewVelocity; // <- adjust
             addSphere(mPosition[EMethod::Analytic], 0.03, Spectrum(1, 0, 0));
 
+            // explicit Fehler wächst nach oben / Bahn liegt zu hoch
             // TODO: explicit euler
             // x' = x + dt*v
             // v' = v + dt*a
@@ -115,6 +116,7 @@ namespace physsim
             mVelocity[EMethod::ExplicitEuler] += mStepSize * mGravity;
             addSphere(mPosition[EMethod::ExplicitEuler], 0.03, Spectrum(0, 1, 0));
 
+            //bessere Methode weil, der Fehler nach unten wächst
             // TODO: symplectic euler
             // v' = v + dt*a
             // x' = x + dt*v'
